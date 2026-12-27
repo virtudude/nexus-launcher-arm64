@@ -1,0 +1,25 @@
+From 0a73201d02162192fedec919f60a7968484172e9 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 00:01:52 -0500
+Subject: [PATCH] scripts: Add ARM64 to the Nexus distribution
+
+The older distribution was built for both architectures, and the build
+script still supports ARM64. Only the list for the current distribution
+leaves it out.
+---
+ scripts/source-contract.mjs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/scripts/source-contract.mjs b/scripts/source-contract.mjs
+index 0fb1b6b..0efddb5 100644
+--- a/scripts/source-contract.mjs
++++ b/scripts/source-contract.mjs
+@@ -23,7 +23,7 @@ export function backendDistribution(config) {
+     packagePrefix: nexus ? 'nexus-backend' : 'xodus-nexus-backend',
+     authUi: config.authUi,
+     accountFields: nexus ? Object.fromEntries(accountFieldNames.map(key => [key, config[key]])) : {},
+-    architectures: nexus ? {x64: 'x86_64'} : {x64: 'x86_64', arm64: 'aarch64'},
++    architectures: {x64: 'x86_64', arm64: 'aarch64'},
+     cargoFeatures: nexus ? ['--no-default-features', '--features', 'xodus-cli/msixvc2-stage'] : ['--no-default-features', '--features', 'xodus-cli/linux-keyring,xodus-service/linux-keyring'],
+   };
+ }

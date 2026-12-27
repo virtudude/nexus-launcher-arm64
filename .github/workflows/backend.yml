@@ -1,0 +1,156 @@
+name: Backend
+
+# Builds the newest Nexus Backend release with the patches in patches/backend
+# for Linux aarch64 and publishes it here under the same tag.
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if the release already exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: backend
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: domsvoboda/nexus-backend
+  TAG_PATTERN: '^nexus-backend-v[0-9]+[.][0-9]+[.][0-9]+$'
+  PATCHES: patches/backend
+  # Nexus only reads the 30 newest releases, which the launcher shares.
+  KEEP_RELEASES: 10
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      sha: ${{ steps.pick.outputs.sha }}
+      patchset: ${{ steps.pick.outputs.patchset }}
+      build: ${{ steps.pick.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Pick upstream release
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: bash scripts/pick-release.sh
+
+      # GitHub disables schedules after 60 days without commits; this resets it.
+      - name: Keep schedule alive
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/backend.yml/enable" || true
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    # Ubuntu 22.04 keeps upstream's glibc 2.35 baseline.
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: recipe
+          persist-credentials: false
+
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: ${{ needs.check.outputs.sha }}
+          path: backend
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config \
+            libssl-dev protobuf-compiler libdbus-1-dev dbus-daemon libglib2.0-0 tar xz-utils
+          rust=$(jq -r .rust build-config.json)
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
+
+      - name: Apply patches
+        run: bash recipe/scripts/apply-patches.sh backend "recipe/$PATCHES"
+
+      - name: Build backend
+        working-directory: backend
+        env:
+          XZ_OPT: '-T0'
+          # Some distributions, such as Fedora 45, don't install libssl.so.3 by default.
+          OPENSSL_STATIC: '1'
+          OPENSSL_LIB_DIR: /usr/lib/aarch64-linux-gnu
+          OPENSSL_INCLUDE_DIR: /usr/include
+        run: |
+          node scripts/build-backend.mjs --work "$RUNNER_TEMP/work" \
+            --output "$GITHUB_WORKSPACE/dist" --target-dir "$RUNNER_TEMP/target"
+
+      - name: Check backend
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          package="nexus-backend-${TAG#nexus-backend-v}-linux-aarch64"
+          for binary in xodus-cli xodus-service; do
+            needed=$(readelf -d "$RUNNER_TEMP/work/$package/$binary")
+            if grep -E 'NEEDED.*lib(ssl|crypto)' <<< "$needed"; then
+              echo "::error::$binary links OpenSSL dynamically"
+              exit 1
+            fi
+          done
+          cd dist
+          for file in "$package".{tar.xz,sha512sum,manifest.json} "$package"-source.{tar.xz,sha512sum}; do
+            [ -s "$file" ] || { echo "::error::Missing $file"; exit 1; }
+          done
+          sha512sum -c ./*.sha512sum
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: backend
+          path: dist
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: backend
+          path: dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          SHA: ${{ needs.check.outputs.sha }}
+          PATCHSET: ${{ needs.check.outputs.patchset }}
+          # releases/latest must stay the launcher.
+          LATEST: 'false'
+          TITLE: Nexus Backend
+        run: bash scripts/publish-release.sh

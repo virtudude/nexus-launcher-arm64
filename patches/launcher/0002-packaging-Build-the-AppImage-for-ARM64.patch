@@ -1,0 +1,148 @@
+From 360ff51c8e15f84e7961d3fad1ee2bc2faf354ef Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 00:18:20 -0500
+Subject: [PATCH] packaging: Build the AppImage for ARM64
+
+Use the ARM64 manifest of the same Rust image and the ARM64 AppImage
+runtime from the same type2-runtime release.
+---
+ build-appimage.sh             | 10 +++++-----
+ packaging/Containerfile       | 12 ++++++------
+ packaging/make-appimage.sh    |  6 +++---
+ packaging/verify-candidate.py |  6 +++---
+ 4 files changed, 17 insertions(+), 17 deletions(-)
+
+diff --git a/build-appimage.sh b/build-appimage.sh
+index 2ac5d9b..3c9575f 100755
+--- a/build-appimage.sh
++++ b/build-appimage.sh
+@@ -7,8 +7,8 @@ if (( $# > 1 )); then
+     echo "Usage: bash $0 [output.AppImage | --source-snapshot-sha256]" >&2
+     exit 2
+ fi
+-if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
+-    echo 'This AppImage build supports x86-64 Linux.' >&2
++if [[ $(uname -s) != Linux || $(uname -m) != aarch64 ]]; then
++    echo 'This AppImage build supports ARM64 Linux.' >&2
+     exit 2
+ fi
+ snapshot_only=false
+@@ -53,7 +53,7 @@ version=$(awk -F'"' '/^version = / && !found {version=$2; found=1} END {print ve
+ if $snapshot_only; then
+     parent=$(realpath -e -- "${TMPDIR:-/tmp}")
+ else
+-    output=${1:-Nexus-$version-x86_64.AppImage}
++    output=${1:-Nexus-$version-aarch64.AppImage}
+     name=$(basename -- "$output")
+     if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.AppImage$ ]]; then
+         echo 'Choose an output filename ending in .AppImage, without spaces.' >&2
+@@ -99,7 +99,7 @@ fi
+ install -m644 -- "$tmp/src/packaging/Containerfile" "$tmp/context/Containerfile"
+ recipe=$(sha256sum "$tmp/context/Containerfile" | cut -d' ' -f1)
+ tag="localhost/nexus-appimage-builder:${recipe:0:32}"
+-podman build --pull=missing --platform linux/amd64 --layers --tag "$tag" \
++podman build --pull=missing --platform linux/arm64 --layers --tag "$tag" \
+     --file "$tmp/context/Containerfile" "$tmp/context"
+ builder=$(podman image inspect --format '{{.Id}}' "$tag")
+ 
+@@ -110,7 +110,7 @@ target="$cache/target/$recipe-$snapshot"
+ mkdir -p -m700 -- "$cache/cargo/registry" "$target"
+ cache=$(realpath -e -- "$cache")
+ target=$(realpath -e -- "$target")
+-podman run --rm --pull=never --platform linux/amd64 --userns=keep-id --read-only \
++podman run --rm --pull=never --platform linux/arm64 --userns=keep-id --read-only \
+     --cap-drop=ALL --security-opt=no-new-privileges --tmpfs /tmp:rw,mode=1777 \
+     --tmpfs /build-cargo:rw,mode=1777 \
+     --volume "$tmp/src:/src:ro,Z" --volume "$tmp/out:/out:rw,Z" \
+diff --git a/packaging/Containerfile b/packaging/Containerfile
+index be8ba7c..efd1213 100644
+--- a/packaging/Containerfile
++++ b/packaging/Containerfile
+@@ -1,7 +1,7 @@
+-# Linux x86-64 distribution baseline (Debian 12 / glibc 2.36).
++# Linux ARM64 distribution baseline (Debian 12 / glibc 2.36).
+ # Pin the platform manifest, not the mutable rust:1.100.0-bookworm tag.
+ # Use the Docker Official Image mirror to avoid Docker Hub pull limits in CI.
+-FROM public.ecr.aws/docker/library/rust@sha256:30a9c647e188457aac6e0bd3f9d73ae725dc3f36e57a2808ba3dde653c7c6db8
++FROM public.ecr.aws/docker/library/rust@sha256:b820ae3ce24753f523e6f50391196a3ef2474b4bc067f1ff80080a4b000c6961
+ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ 
+ RUN set -eux; \
+@@ -19,13 +19,13 @@ RUN set -eux; \
+     rm -rf /var/lib/apt/lists/*
+ 
+ # The versioned upstream Type 2 runtime is independent of Nexus's game runtime.
+-ARG TYPE2_RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
++ARG TYPE2_RUNTIME_SHA256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+ RUN set -eux; \
+     install -d /usr/local/share/nexus; \
+     curl --fail --location --retry 2 \
+-      https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 \
+-      -o /usr/local/share/nexus/type2-runtime-x86_64; \
+-    printf '%s  %s\n' "$TYPE2_RUNTIME_SHA256" /usr/local/share/nexus/type2-runtime-x86_64 \
++      https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-aarch64 \
++      -o /usr/local/share/nexus/type2-runtime-aarch64; \
++    printf '%s  %s\n' "$TYPE2_RUNTIME_SHA256" /usr/local/share/nexus/type2-runtime-aarch64 \
+       | sha256sum --strict --check; \
+     test "$(rustc --version | cut -d' ' -f2)" = '1.100.0'; \
+     test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.36'; \
+diff --git a/packaging/make-appimage.sh b/packaging/make-appimage.sh
+index 9f490eb..8611b20 100644
+--- a/packaging/make-appimage.sh
++++ b/packaging/make-appimage.sh
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env bash
+-# Internal step for the pinned Linux x86-64 builder.
++# Internal step for the pinned Linux ARM64 builder.
+ set -euo pipefail
+ umask 022
+ test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.36'
+@@ -83,7 +83,7 @@ DESKTOP
+ epoch=$(date -u -d '2026-12-03' +%s)
+ mksquashfs "$app" "$tmp/payload.squashfs" -all-root -noappend -comp zstd \
+     -all-time "$epoch" -mkfs-time "$epoch" -quiet
+-runtime=/usr/local/share/nexus/type2-runtime-x86_64
++runtime=/usr/local/share/nexus/type2-runtime-aarch64
+ cat -- "$runtime" "$tmp/payload.squashfs" > "/out/$name"
+ chmod 755 "/out/$name"
+ # Check that the attached SquashFS is reached at the runtime's actual offset.
+@@ -103,7 +103,7 @@ receipt = {
+     "schema": 1,
+     "kind": "nexus-appimage-build",
+     "version": version,
+-    "target": "linux-x86_64",
++    "target": "linux-aarch64",
+     "glibcBaseline": "2.36",
+     "sourceSnapshotSha256": snapshot,
+     "sourceTree": tree or None,
+diff --git a/packaging/verify-candidate.py b/packaging/verify-candidate.py
+index c330be5..190c6f1 100644
+--- a/packaging/verify-candidate.py
++++ b/packaging/verify-candidate.py
+@@ -42,7 +42,7 @@ def verify(directory, version, commit, tree, recipe, snapshot, runtime, builder)
+             and all(hex_id(value, 64) for value in (recipe, snapshot, runtime, builder.removeprefix("sha256:"))),
+             "Invalid expected source or builder identity")
+     require(not directory.is_symlink() and directory.is_dir(), "Invalid candidate directory")
+-    stem = f"Nexus-{version}-x86_64"
++    stem = f"Nexus-{version}-aarch64"
+     image = stem + ".AppImage"
+     sums = image + ".sha512sum"
+     receipt = image + ".candidate.json"
+@@ -56,7 +56,7 @@ def verify(directory, version, commit, tree, recipe, snapshot, runtime, builder)
+     record = json.loads(receipt_path.read_bytes())
+     require(isinstance(record, dict), "Invalid build receipt")
+     expected = {"schema": 1, "kind": "nexus-appimage-build", "version": version,
+-                "target": "linux-x86_64", "glibcBaseline": "2.36", "sourceCommit": commit,
++                "target": "linux-aarch64", "glibcBaseline": "2.36", "sourceCommit": commit,
+                 "sourceTree": tree, "builderRecipeSha256": recipe, "builderImageId": builder,
+                 "sourceSnapshotSha256": snapshot, "type2RuntimeSha256": runtime}
+     require(all(record.get(key) == value for key, value in expected.items()),
+@@ -69,7 +69,7 @@ def verify(directory, version, commit, tree, recipe, snapshot, runtime, builder)
+         squashfs_magic = stream.read(4)
+     header = prefix[:20]
+     require(header[:7] == b"\x7fELF\x02\x01\x01" and header[8:11] == b"AI\x02"
+-            and header[18:20] == b"\x3e\x00", "Expected a Linux x86-64 Type 2 AppImage")
++            and header[18:20] == b"\xb7\x00", "Expected a Linux ARM64 Type 2 AppImage")
+     require(squashfs_magic == b"hsqs" and hashlib.sha256(prefix).hexdigest() == runtime,
+             "The AppImage does not contain the pinned Type 2 runtime prefix")
+     with symbols_path.open("rb") as stream:

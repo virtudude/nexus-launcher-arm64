@@ -1,0 +1,755 @@
+From 7546556ab53813124cd54ad9161db4f2a30b6db0 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 00:18:20 -0500
+Subject: [PATCH] core: Support ARM64 Linux
+
+The native launcher only accepts x86-64 Linux builds of its backend,
+runtime and Wine prefix. Accept their ARM64 counterparts instead: the
+runtime keeps its loader in files/bin-arm64, its default prefix in
+default_pfx_arm64, and passes 16 validation gates rather than 12.
+
+Upstream publishes no current ARM64 builds, so releases are read from
+virtudude/nexus-launcher-arm64 and virtudude/nexus-runtime-arm64. The
+source repository recorded in each build is still checked against
+upstream's.
+
+Builds here are replaced when their patches change, so don't require an
+immutable backend release. Its checksums are still verified.
+
+Point the issue tracker link at this repository, since upstream doesn't
+support these builds.
+---
+ src/controller.rs            |  2 +-
+ src/core_backend_payload.rs  |  6 +++---
+ src/core_backend_release.rs  | 20 +++++++++++---------
+ src/core_components.rs       |  6 +++---
+ src/core_launcher_release.rs | 16 ++++++++--------
+ src/core_play.rs             |  4 ++--
+ src/core_prefix.rs           |  4 ++--
+ src/core_proton.rs           | 12 ++++++------
+ src/core_runtime.rs          | 30 +++++++++++++++---------------
+ src/core_runtime_archive.rs  |  4 ++--
+ src/core_runtime_cleanup.rs  |  4 ++--
+ src/core_runtime_import.rs   | 12 ++++++------
+ src/core_runtime_release.rs  | 27 ++++++++++++++++-----------
+ src/core_save_import.rs      | 10 ++++++----
+ src/play_context.rs          |  6 +++---
+ src/play_runner.rs           |  6 +++---
+ 16 files changed, 89 insertions(+), 80 deletions(-)
+
+diff --git a/src/controller.rs b/src/controller.rs
+index 356ec5a..db060ee 100644
+--- a/src/controller.rs
++++ b/src/controller.rs
+@@ -4103,7 +4103,7 @@ impl Controller {
+                 self.paint(ui);
+             }
+             "wizard-repository" if self.wizard_active()=>{
+-                self.open_external(ui,wire,"https://github.com/domsvoboda/nexus-launcher/issues","The Nexus issue tracker could not be opened.");
++                self.open_external(ui,wire,"https://github.com/virtudude/nexus-launcher-arm64/issues","The Nexus issue tracker could not be opened.");
+             }
+             // Xbox social: reads and explicit actions, all real channels.
+             "social-new-chat"=>{self.social.choosing_chat=true;self.social.search.clear();self.social.people=None;self.social.people_request=None;self.social.search_after=None;self.social.tab="friends".into();self.social.selected=None;self.social.conversation=None;self.social.problem=None;self.paint(ui);self.social_refresh(ui,wire);}
+diff --git a/src/core_backend_payload.rs b/src/core_backend_payload.rs
+index e7d4e38..e3dad58 100644
+--- a/src/core_backend_payload.rs
++++ b/src/core_backend_payload.rs
+@@ -137,7 +137,7 @@ pub(super) fn verify_into(
+             check(cancel)?;
+             let n = left.min(buf.len() as u64) as usize;
+             decompressed.read_exact(&mut buf[..n])?;
+-            if first && index != 2 && !elf_x64(&buf[..n]) {
++            if first && index != 2 && !elf_arm64(&buf[..n]) {
+                 return Err(invalid("Backend binary has the wrong executable format"));
+             }
+             first = false;
+@@ -155,9 +155,9 @@ pub(super) fn verify_into(
+     Err(invalid("Unexpected backend archive layout"))
+ }
+ 
+-fn elf_x64(bytes: &[u8]) -> bool {
++fn elf_arm64(bytes: &[u8]) -> bool {
+     bytes.len() >= 64
+         && bytes.starts_with(b"\x7fELF\x02\x01\x01")
+         && matches!(u16::from_le_bytes([bytes[16], bytes[17]]), 2 | 3)
+-        && u16::from_le_bytes([bytes[18], bytes[19]]) == 62
++        && u16::from_le_bytes([bytes[18], bytes[19]]) == 183
+ }
+diff --git a/src/core_backend_release.rs b/src/core_backend_release.rs
+index 2ed92cf..0093d42 100644
+--- a/src/core_backend_release.rs
++++ b/src/core_backend_release.rs
+@@ -9,7 +9,9 @@ use sha2::{Digest, Sha256};
+ use std::{collections::HashSet, io, sync::atomic::AtomicBool};
+ 
+ const REPO: &str = "domsvoboda/nexus-backend";
+-const LIST: &str = "https://api.github.com/repos/domsvoboda/nexus-backend/releases?per_page=30";
++// Built and published here; the manifest still names REPO as the source.
++const RELEASES: &str = "virtudude/nexus-launcher-arm64";
++const LIST: &str = "https://api.github.com/repos/virtudude/nexus-launcher-arm64/releases?per_page=30";
+ const LIST_CAP: u64 = 2_000_000;
+ const MANIFEST_CAP: u64 = 32 * 1024;
+ const ARCHIVE_CAP: u64 = 256 * 1024 * 1024;
+@@ -88,7 +90,7 @@ fn exact_asset(row: &Value, tag: &str, name: &str, limit: u64) -> io::Result<Ass
+     let asset = matches
+         .next()
+         .ok_or_else(|| invalid("Backend release is incomplete"))?;
+-    let url = format!("https://github.com/{REPO}/releases/download/{tag}/{name}");
++    let url = format!("https://github.com/{RELEASES}/releases/download/{tag}/{name}");
+     if matches.next().is_some()
+         || asset["browser_download_url"] != url
+         || asset["state"] != "uploaded"
+@@ -125,7 +127,7 @@ fn parse_manifest(raw: &[u8], number: &str, package: &str) -> io::Result<Manifes
+         || m.source_repository != REPO
+         || m.version != number
+         || m.platform != "linux"
+-        || m.arch != "x64"
++        || m.arch != "arm64"
+         || !hex(&m.commit, 40)
+         || !hex(&m.recipe_sha256, 64)
+         || !bounded(&m.compatibility)
+@@ -152,12 +154,12 @@ fn native_release(
+     launcher: &str,
+     mut read: impl FnMut(&str, u64) -> io::Result<Vec<u8>>,
+ ) -> io::Result<Reviewed> {
+-    if row["immutable"] != true || row["draft"] != false || row["prerelease"] != false {
++    if row["draft"] != false || row["prerelease"] != false {
+         return Err(invalid(
+-            "Native backend release is not immutable and stable",
++            "Native backend release is not stable",
+         ));
+     }
+-    let package = format!("nexus-backend-{number}-linux-x86_64");
++    let package = format!("nexus-backend-{number}-linux-aarch64");
+     let manifest = exact_asset(row, tag, &format!("{package}.manifest.json"), MANIFEST_CAP)?;
+     let archive = exact_asset(row, tag, &format!("{package}.tar.xz"), ARCHIVE_CAP)?;
+     let checksum = exact_asset(row, tag, &format!("{package}.sha512sum"), 1024)?;
+@@ -242,7 +244,7 @@ fn install_target(r:&Reviewed,current:Option<&str>)->Option<InstallTarget> {
+     Some(InstallTarget{version:r.manifest.version.clone(),sdk:sdk.clone(),token:r.token.clone()})
+ }
+ pub(crate) fn first_install(cancel: &AtomicBool) -> io::Result<InstallTarget> {
+-    if !cfg!(all(target_os="linux",target_arch="x86_64")) {
++    if !cfg!(all(target_os="linux",target_arch="aarch64")) {
+         return Err(invalid("This system does not support the native backend release."));
+     }
+     first_install_with(|url, limit| crate::core_components::fetch(url, limit, cancel))
+@@ -257,7 +259,7 @@ fn first_install_with(read: impl FnMut(&str, u64) -> io::Result<Vec<u8>>) -> io:
+ }
+ pub(crate) fn plan(current:Option<&str>,read:impl FnMut(&str,u64)->io::Result<Vec<u8>>)->(Value,Option<InstallTarget>) {
+     let mut row=json!({"id":"backend","component":"backend","label":"Nexus Backend","state":"deferred","currentVersion":current});
+-    if !cfg!(all(target_os="linux",target_arch="x86_64")) {row["reason"]="This system does not support the native backend release.".into();return (row,None);}
++    if !cfg!(all(target_os="linux",target_arch="aarch64")) {row["reason"]="This system does not support the native backend release.".into();return (row,None);}
+     let result=lookup(env!("CARGO_PKG_VERSION"),read);
+     let mut target=None;
+     let reason=match result{
+@@ -290,7 +292,7 @@ pub(crate) fn discover(
+     launcher: &str,
+     read: impl FnMut(&str, u64) -> io::Result<Vec<u8>>,
+ ) -> io::Result<Value> {
+-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
++    if !cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+         return Ok(json!({"state":"unsupported-target"}));
+     }
+     Ok(match lookup(launcher, read)? {
+diff --git a/src/core_components.rs b/src/core_components.rs
+index 88b859a..9b1334a 100644
+--- a/src/core_components.rs
++++ b/src/core_components.rs
+@@ -97,7 +97,7 @@ pub(crate) fn fetch(url:&str,max:u64,cancel:&AtomicBool)->io::Result<Vec<u8>> {
+ 
+ fn publication(family:&str, allow_prerelease:bool, exact:Option<bool>,
+                mut read:impl FnMut(&str,u64)->io::Result<Vec<u8>>)->io::Result<(release::Release,Published,Vec<u8>)> {
+-    let repository=release::repository(family)?;
++    let repository=release::releases(family)?;
+     let raw=read(&format!("https://api.github.com/repos/{repository}/releases?per_page=30"),release::METADATA_LIMIT)?;
+     let list:Value=serde_json::from_slice(&raw).map_err(|_|invalid("Invalid published runtime release list"))?;
+     let row=if let Some(channel)=exact {release::select_release(family,channel,&list)?}
+@@ -120,7 +120,7 @@ impl Review {
+         let allow_cachyos=flag("allowCachyos")?;
+         let allow_prerelease=flag("allowPrerelease")?;
+         if family=="nexus-cachyos" && !allow_cachyos {return Err(invalid("Explicit CachyOS selection is required"));}
+-        if std::env::consts::ARCH!="x86_64" {return Err(invalid("This launcher supports x64 runtime payloads only"));}
++        if std::env::consts::ARCH!="aarch64" {return Err(invalid("This launcher supports ARM64 runtime payloads only"));}
+         Ok(Self{family,allow_prerelease})
+     }
+ }
+@@ -148,7 +148,7 @@ fn review_release(policy:Review,root:Option<&Path>,launcher:&str,backend:&str,
+     Ok(json!({"id":policy.family,"checking":false,"updateAvailable":!matches,"installSupported":true,
+         "activePointerSha256":before.as_ref().map(|(bytes,_)|pointer_digest(bytes)),"allowPrerelease":policy.allow_prerelease,
+         "compatible":reason.is_none(),"error":reason,"available":{
+-            "version":target.tag,"channel":if selected.prerelease {"prerelease"} else {"stable"},"arch":"x64",
++            "version":target.tag,"channel":if selected.prerelease {"prerelease"} else {"stable"},"arch":"arm64",
+             "candidateSha256":target.candidate_sha256,"sourceCommit":target.commit,
+             "archiveName":selected.files[0].name,"archiveBytes":selected.files[0].size,
+             "requiresLauncherVersion":target.required_launcher,"requiresBackendVersion":target.required_backend,
+diff --git a/src/core_launcher_release.rs b/src/core_launcher_release.rs
+index 753ccbe..689b736 100644
+--- a/src/core_launcher_release.rs
++++ b/src/core_launcher_release.rs
+@@ -5,10 +5,10 @@ use serde_json::{Value, json};
+ use sha2::{Digest, Sha256};
+ use std::{collections::HashSet, io};
+ 
+-const REPO: &str = "domsvoboda/nexus-launcher";
+-const LIST: &str = "https://api.github.com/repos/domsvoboda/nexus-launcher/releases?per_page=30";
+-const ARCH: &str = "linux-x86_64";
+-const APPIMAGE_ASSET: &str = "Nexus-x86_64.AppImage";
++const REPO: &str = "virtudude/nexus-launcher-arm64";
++const LIST: &str = "https://api.github.com/repos/virtudude/nexus-launcher-arm64/releases?per_page=30";
++const ARCH: &str = "linux-aarch64";
++const APPIMAGE_ASSET: &str = "Nexus-aarch64.AppImage";
+ 
+ #[derive(Deserialize)]
+ #[serde(rename_all = "camelCase", deny_unknown_fields)]
+@@ -91,7 +91,7 @@ fn lookup_format(
+     appimage: bool,
+     mut read: impl FnMut(&str, u64) -> io::Result<Vec<u8>>,
+ ) -> io::Result<Option<InstallTarget>> {
+-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
++    if !cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+         return Ok(None);
+     }
+     let bytes = read(LIST, 2_000_000)?;
+@@ -392,11 +392,11 @@ fn stream(
+     input.read_exact(&mut head)?;
+     if !head.starts_with(b"\x7fELF\x02\x01\x01")
+         || !matches!(u16::from_le_bytes([head[16], head[17]]), 2 | 3)
+-        || u16::from_le_bytes([head[18], head[19]]) != 62
++        || u16::from_le_bytes([head[18], head[19]]) != 183
+         || appimage != appimage_header(&head)
+     {
+         return Err(invalid(
+-            "Native launcher payload is not an x86-64 executable.",
++            "Native launcher payload is not an ARM64 executable.",
+         ));
+     }
+     let mut remaining = size - 64;
+@@ -423,7 +423,7 @@ fn stream(
+ fn appimage_header(head: &[u8]) -> bool {
+     head.starts_with(b"\x7fELF\x02\x01\x01")
+         && &head[8..11] == b"AI\x02"
+-        && head[18..20] == [62, 0]
++        && head[18..20] == [183, 0]
+ }
+ fn stage_with(
+     location: &Location,
+diff --git a/src/core_play.rs b/src/core_play.rs
+index c81fec5..6fc01f3 100644
+--- a/src/core_play.rs
++++ b/src/core_play.rs
+@@ -150,7 +150,7 @@ impl Runtime {
+         {
+             return Err(unavailable());
+         }
+-        for (name, pin) in [("proton", PROTON), ("files/bin/wineserver", WINESERVER)] {
++        for (name, pin) in [("proton", PROTON), ("files/bin-arm64/wineserver", WINESERVER)] {
+             let path = self.path.join(name);
+             let meta = fs::symlink_metadata(&path)?;
+             if !meta.is_file()
+@@ -969,7 +969,7 @@ impl Session {
+     }
+     fn server_command(&self, wait: bool) -> io::Result<Command> {
+         let mut command = if let Some((plan, _)) = &self.runtime.shared {
+-            let mut command = Command::new(plan.root.join("files/bin/wineserver"));
++            let mut command = Command::new(plan.root.join("files/bin-arm64/wineserver"));
+             command.env_clear().arg(if wait { "-w" } else { "-k" });
+             plan.environment(&mut command)?;
+             command
+diff --git a/src/core_prefix.rs b/src/core_prefix.rs
+index 03463e8..eeb024f 100644
+--- a/src/core_prefix.rs
++++ b/src/core_prefix.rs
+@@ -195,7 +195,7 @@ fn marker(path: &Path) -> io::Result<Option<Value>> {
+ pub(crate) fn saved_schema(compat: &Path) -> io::Result<Option<u64>> {
+     let value = marker(compat)?;
+     if let Some(value)=value {
+-        if value.get("arch").is_some() && value["arch"] != "x64" {
++        if value.get("arch").is_some() && value["arch"] != "arm64" {
+             return Err(invalid("This saved prefix is for a different architecture."));
+         }
+         Ok(value["prefixSchema"].as_u64())
+@@ -426,7 +426,7 @@ fn verify_binding(compat: &Path, id: &str, identity: &Identity, prefix_schema: O
+                                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                     }) =>
+             {
+-                if prefix_schema.is_some_and(|s| Some(s) != schema.as_u64() || arch != "x64") {
++                if prefix_schema.is_some_and(|s| Some(s) != schema.as_u64() || arch != "arm64") {
+                     return Err(bad());
+                 }
+                 expected["prefixSchema"] = schema.clone();
+diff --git a/src/core_proton.rs b/src/core_proton.rs
+index d9369ad..7a70538 100644
+--- a/src/core_proton.rs
++++ b/src/core_proton.rs
+@@ -76,7 +76,7 @@ pub(crate) fn environment(
+         .env("WINEARCH", "win64")
+         .env(
+             "PATH",
+-            format!("{}:/usr/bin:/bin", files.join("bin").display()),
++            format!("{}:/usr/bin:/bin", files.join("bin-arm64").display()),
+         )
+         .env(
+             "LD_LIBRARY_PATH",
+@@ -294,7 +294,7 @@ pub(crate) fn reserve_title_prefix(
+     let mut binding = json!({"schema":4,"layout":"named","gameId":proposed.game_id,"name":name});
+     if let Some(schema) = proposed.runtime.prefix_schema {
+         binding["prefixSchema"] = schema.into();
+-        binding["arch"] = "x64".into();
++        binding["arch"] = "arm64".into();
+     }
+     let mut marker = OpenOptions::new().write(true).create_new(true).mode(0o600)
+         .open(beneath(&dir).join(".nexus-runtime-family.json"))?;
+@@ -341,7 +341,7 @@ fn bind(context: &Context, compat: &File) -> io::Result<()> {
+         }
+     };
+     value["prefixSchema"] = schema.into();
+-    value["arch"] = "x64".into();
++    value["arch"] = "arm64".into();
+     let mut file = OpenOptions::new()
+         .write(true)
+         .create_new(true)
+@@ -499,7 +499,7 @@ fn stage(context: &Context, prefix: &File, metadata: &Value) -> io::Result<()> {
+         }
+     }
+     let components = metadata["componentsByArch"]
+-        .get("x86_64-windows")
++        .get("aarch64-windows")
+         .unwrap_or(&metadata["components"]);
+     let mut verified = Vec::new();
+     let mut total = 0;
+@@ -509,7 +509,7 @@ fn stage(context: &Context, prefix: &File, metadata: &Value) -> io::Result<()> {
+             &root
+                 .join("files/lib")
+                 .join(library)
+-                .join("x86_64-windows")
++                .join("aarch64-windows")
+                 .join(name),
+             128 * 1024 * 1024,
+         )?;
+@@ -673,7 +673,7 @@ fn prefix_idle(
+     if !prefix.exists() {
+         return Ok(());
+     }
+-    let mut command = Command::new(context.runtime.root.join("files/bin/wineserver"));
++    let mut command = Command::new(context.runtime.root.join("files/bin-arm64/wineserver"));
+     command
+         .env_clear()
+         .arg("-w")
+diff --git a/src/core_runtime.rs b/src/core_runtime.rs
+index d5f87d8..cd89a58 100644
+--- a/src/core_runtime.rs
++++ b/src/core_runtime.rs
+@@ -152,7 +152,7 @@ pub(crate) struct Resolved {
+ }
+ impl Resolved {
+     pub fn value(&self) -> Value {
+-        json!({"id":self.family,"label":if self.family=="nexus"{"Standard"}else{"CachyOS"},"root":self.root,"winePath":self.wine,"sourceCommit":self.source_commit,"buildId":self.build_id,"manifestSha256":if self.legacy{None}else{Some(&self.manifest_sha256)},"legacyIdentity":if self.legacy{Some(&self.manifest_sha256)}else{None},"prefixSchema":self.prefix_schema,"legacy":self.legacy,"arch":"x64"})
++        json!({"id":self.family,"label":if self.family=="nexus"{"Standard"}else{"CachyOS"},"root":self.root,"winePath":self.wine,"sourceCommit":self.source_commit,"buildId":self.build_id,"manifestSha256":if self.legacy{None}else{Some(&self.manifest_sha256)},"legacyIdentity":if self.legacy{Some(&self.manifest_sha256)}else{None},"prefixSchema":self.prefix_schema,"legacy":self.legacy,"arch":"arm64"})
+     }
+ }
+ #[derive(Debug, PartialEq, Eq)]
+@@ -374,8 +374,8 @@ fn managed_mode(runtime_root: &Path, family: &str, verify_payload:bool) -> io::R
+ 
+ pub(crate) fn verify_managed_build(runtime_root:&Path,family:&str,pointer:&Value,verify_payload:bool)->io::Result<Resolved> {
+     let repository=repo(family)?;
+-    if std::env::consts::ARCH!="x86_64" {
+-        return Err(invalid("This backend currently supports x64 runtime payloads only"));
++    if std::env::consts::ARCH!="aarch64" {
++        return Err(invalid("This backend currently supports ARM64 runtime payloads only"));
+     }
+     let deadline=Instant::now()+Duration::from_secs(90);
+     let runtime_root=real_directory(runtime_root)?;
+@@ -414,7 +414,7 @@ pub(crate) fn verify_managed_build(runtime_root:&Path,family:&str,pointer:&Value
+         || manifest["sourceRepository"] != repository
+         || manifest["sourceCommit"] != source
+         || manifest["buildId"] != build
+-        || manifest["arch"] != "x64"
++        || manifest["arch"] != "arm64"
+         || manifest["prefixSchema"] != 1
+     {
+         return Err(bad());
+@@ -425,9 +425,9 @@ pub(crate) fn verify_managed_build(runtime_root:&Path,family:&str,pointer:&Value
+         .ok_or_else(bad)?;
+     let critical = [
+         "proton",
+-        "files/bin/wine",
+-        "files/bin/wineserver",
+-        "files/bin/wine.nexus-original",
++        "files/bin-arm64/wine",
++        "files/bin-arm64/wineserver",
++        "files/bin-arm64/wine.nexus-original",
+         "XODUS_NEXUS_PATCH.json",
+         "files/share/xodus-nexus/compat/PlayFabGameSave.dll",
+         "files/share/xodus-nexus/compat/gaming-services-version.exe",
+@@ -442,7 +442,7 @@ pub(crate) fn verify_managed_build(runtime_root:&Path,family:&str,pointer:&Value
+             return Err(bad());
+         }
+     }
+-    for arch in ["x86_64", "i386"] {
++    for arch in ["x86_64", "aarch64", "i386"] {
+         for name in ["xgameruntime.dll", "winhttp.dll", "libnghttp2.dll"] {
+             if !files
+                 .get(&format!("files/lib/wine/{arch}-windows/{name}"))
+@@ -476,7 +476,7 @@ pub(crate) fn verify_managed_build(runtime_root:&Path,family:&str,pointer:&Value
+             .ok_or_else(bad)?
+         {
+             let target = target.as_str().filter(|s| !s.is_empty()).ok_or_else(bad)?;
+-            let mapping = name == "files/share/default_pfx/dosdevices/z:" && target == "/";
++            let mapping = name == "files/share/default_pfx_arm64/dosdevices/z:" && target == "/";
+             if !relative(name)
+                 || files.contains_key(name)
+                 || (Path::new(target).is_absolute() && !mapping)
+@@ -535,13 +535,13 @@ pub(crate) fn verify_managed_build(runtime_root:&Path,family:&str,pointer:&Value
+     {
+         return Err(bad());
+     }
+-    real_directory(&root.join("files/share/default_pfx"))?;
+-    for name in ["proton", "files/bin/wine", "files/bin/wineserver"] {
++    real_directory(&root.join("files/share/default_pfx_arm64"))?;
++    for name in ["proton", "files/bin-arm64/wine", "files/bin-arm64/wineserver"] {
+         launch_file(&root.join(name))?;
+     }
+     Ok(Resolved {
+         family: family.into(),
+-        wine: root.join("files/bin/wine"),
++        wine: root.join("files/bin-arm64/wine"),
+         root,
+         source_commit: source.into(),
+         build_id: Some(build.into()),
+@@ -593,7 +593,7 @@ pub(crate) fn legacy(
+         return Err(bad());
+     }
+     let root = real_directory(&real_directory(&runtime_root.join("releases"))?.join(name))?;
+-    let wine = root.join("files/bin/wine");
++    let wine = root.join("files/bin-arm64/wine");
+     if pointer["winePath"].as_str() != wine.to_str()
+         || configured_wine.is_some_and(|p| !p.is_empty() && Some(p) != wine.to_str())
+         || pointer
+@@ -604,7 +604,7 @@ pub(crate) fn legacy(
+         return Err(bad());
+     }
+     real_directory(&root.join("files"))?;
+-    real_directory(&root.join("files/bin"))?;
++    real_directory(&root.join("files/bin-arm64"))?;
+     let (metadata_raw, metadata) = object(&root.join("XODUS_NEXUS_PATCH.json"), 2 * 1024 * 1024)?;
+     let source = metadata["sourceGraph"]["proton"]
+         .as_str()
+@@ -624,7 +624,7 @@ pub(crate) fn legacy(
+     {
+         return Err(bad());
+     }
+-    for name in ["proton", "files/bin/wine", "files/bin/wineserver"] {
++    for name in ["proton", "files/bin-arm64/wine", "files/bin-arm64/wineserver"] {
+         launch_file(&root.join(name))?;
+     }
+     let deadline = Instant::now() + Duration::from_secs(15);
+diff --git a/src/core_runtime_archive.rs b/src/core_runtime_archive.rs
+index a267c13..5546e43 100644
+--- a/src/core_runtime_archive.rs
++++ b/src/core_runtime_archive.rs
+@@ -635,7 +635,7 @@ fn extract(
+         entries: &entries,
+         index,
+         top,
+-        template: format!("{top}/files/share/default_pfx/dosdevices/z:"),
++        template: format!("{top}/files/share/default_pfx_arm64/dosdevices/z:"),
+     };
+     tree.verify(total, maximum, policy)?;
+     verify_stage()?;
+@@ -703,7 +703,7 @@ fn extract(
+         }
+     }
+     // Verify the producer's original buildId contract before permissions are
+-    // applied. No symlink is followed, including the x64 template Z: mapping.
++    // applied. No symlink is followed, including the ARM64 template Z: mapping.
+     let root = open_dir(&beneath(stage).join(top), owner, false)?;
+     manifest::verify(&root, owner)?;
+     let mut directories: Vec<_> = entries
+diff --git a/src/core_runtime_cleanup.rs b/src/core_runtime_cleanup.rs
+index 41cfbb4..5ddb6c0 100644
+--- a/src/core_runtime_cleanup.rs
++++ b/src/core_runtime_cleanup.rs
+@@ -102,7 +102,7 @@ fn pfx_slot(path:&Path)->Option<(&Path,&Path)> {
+ }
+ fn same_slot(slot:&Path,suffix:&Path)->bool {
+     if !crate::core_save_import::runtime_component(slot,suffix).is_some_and(|mapped|mapped==suffix){return false;}
+-    let abi=if slot.parent()==Some(Path::new("drive_c/windows/system32")){"x86_64-windows"}
++    let abi=if slot.parent()==Some(Path::new("drive_c/windows/system32")){"aarch64-windows"}
+         else if slot.parent()==Some(Path::new("drive_c/windows/syswow64")){"i386-windows"}
+         else {return slot.parent()==Some(Path::new("drive_c/windows/Fonts"));};
+     suffix.components().any(|part|part==Component::Normal(abi.as_ref()))
+@@ -113,7 +113,7 @@ fn manifest_slot(runtime:&Path,manifest:&Value,slot:&Path,suffix:&Path)->bool {
+     // The verified Wine template also declares generated slots outside the
+     // top-level ABI folders, e.g. .NET, drivers, ADO and WinSxS. Require the
+     // exact slot and the exact declared endpoint, not a path-prefix pattern.
+-    let template=Path::new("files/share/default_pfx").join(slot);
++    let template=Path::new("files/share/default_pfx_arm64").join(slot);
+     let Some(target)=template.to_str().and_then(|key|manifest["symlinks"][key].as_str())else{return false;};
+     let target=Path::new(target);
+     if target.is_absolute()||slot.file_name()!=suffix.file_name(){return false;}
+diff --git a/src/core_runtime_import.rs b/src/core_runtime_import.rs
+index 6dba7f5..e9ae4f7 100644
+--- a/src/core_runtime_import.rs
++++ b/src/core_runtime_import.rs
+@@ -438,7 +438,7 @@ fn local_descriptor(
+         "nexus-runtime-cachyos-"
+     };
+     let pattern = regex::Regex::new(&format!(
+-        r"^{}[0-9][A-Za-z0-9._-]*-g([a-f0-9]{{8,40}})-x86_64\.tar\.xz$",
++        r"^{}[0-9][A-Za-z0-9._-]*-g([a-f0-9]{{8,40}})-aarch64\.tar\.xz$",
+         regex::escape(prefix)
+     ))
+     .unwrap();
+@@ -449,7 +449,7 @@ fn local_descriptor(
+         .collect();
+     if binaries.len() != 1 {
+         return Err(invalid(
+-            "Local candidate must bind one exact x64 family archive",
++            "Local candidate must bind one exact ARM64 family archive",
+         ));
+     }
+     let hint = pattern.captures(binaries[0]).unwrap()[1].to_owned();
+@@ -461,7 +461,7 @@ fn local_descriptor(
+             "runtime-cachyos-"
+         }
+     );
+-    let repository = release::repository(family)?;
++    let repository = release::releases(family)?;
+     let mut assets = vec![
+         json!({"name":"candidate.json","size":raw.len(),"browser_download_url":format!("https://github.com/{repository}/releases/download/{tag}/candidate.json")}),
+     ];
+@@ -500,7 +500,7 @@ fn verified_payload(stage:&Stage,snapshot:&Dir,selected:&release::Release,target
+     let binary = &selected.files[0];
+     let top = binary
+         .name
+-        .strip_suffix("-x86_64.tar.xz")
++        .strip_suffix("-aarch64.tar.xz")
+         .ok_or_else(|| invalid("Invalid runtime archive root"))?;
+     let archive = regular(&snapshot.base().join(&binary.name), 8 * 1024 * 1024 * 1024)?;
+     let payload = crate::core_runtime_archive::materialize(
+@@ -557,8 +557,8 @@ fn install(
+     durability: &mut &'static str,
+ ) -> io::Result<()> {
+     work.check()?;
+-    if std::env::consts::ARCH != "x86_64" {
+-        return Err(invalid("Native runtime import currently supports x64 only"));
++    if std::env::consts::ARCH != "aarch64" {
++        return Err(invalid("Native runtime import currently supports ARM64 only"));
+     }
+     work.phase("Verifying local runtime candidate and SDK compatibility");
+     let sdk = crate::core_account::sdk_version(owner()?)?;
+diff --git a/src/core_runtime_release.rs b/src/core_runtime_release.rs
+index 5a225aa..a9f2ee4 100644
+--- a/src/core_runtime_release.rs
++++ b/src/core_runtime_release.rs
+@@ -36,6 +36,13 @@ pub(crate) fn repository(family: &str) -> io::Result<&'static str> {
+         _ => Err(invalid("Unknown runtime family")),
+     }
+ }
++/// Where this build finds runtimes. Their metadata still names `repository` as the source.
++pub(crate) fn releases(family: &str) -> io::Result<&'static str> {
++    match family {
++        "nexus" => Ok("virtudude/nexus-runtime-arm64"),
++        _ => repository(family),
++    }
++}
+ fn text(value: &Value, pattern: &str, max: usize) -> io::Result<String> {
+     let text = value
+         .as_str()
+@@ -101,6 +108,7 @@ fn depth(value: &Value, n: usize) -> io::Result<()> {
+ }
+ pub(crate) fn parse_release(family: &str, prerelease: bool, value: &Value) -> io::Result<Release> {
+     let repository = repository(family)?;
++    let releases = releases(family)?;
+     if value["draft"] != false || value["prerelease"].as_bool() != Some(prerelease) {
+         return Err(invalid(
+             "Runtime release channel differs from the installed selection",
+@@ -138,7 +146,7 @@ pub(crate) fn parse_release(family: &str, prerelease: bool, value: &Value) -> io
+         if name.contains("..") || assets.contains_key(&name) {
+             return Err(invalid("Duplicate or unsafe runtime release asset"));
+         }
+-        let url = format!("https://github.com/{repository}/releases/download/{tag}/{name}");
++        let url = format!("https://github.com/{releases}/releases/download/{tag}/{name}");
+         if row["browser_download_url"] != url {
+             return Err(invalid(
+                 "Runtime asset URL differs from its fixed repository and tag",
+@@ -160,7 +168,7 @@ pub(crate) fn parse_release(family: &str, prerelease: bool, value: &Value) -> io
+         "nexus-runtime-cachyos-"
+     };
+     let pattern = Regex::new(&format!(
+-        r"^{}[0-9][A-Za-z0-9._-]*-g([a-f0-9]{{8,40}})-x86_64\.tar\.xz$",
++        r"^{}[0-9][A-Za-z0-9._-]*-g([a-f0-9]{{8,40}})-aarch64\.tar\.xz$",
+         regex::escape(asset_prefix)
+     ))
+     .unwrap();
+@@ -170,13 +178,13 @@ pub(crate) fn parse_release(family: &str, prerelease: bool, value: &Value) -> io
+         .cloned()
+         .collect();
+     if binaries.len() != 1 {
+-        return Err(invalid("Expected one exact x64 family runtime archive"));
++        return Err(invalid("Expected one exact ARM64 family runtime archive"));
+     }
+     let binary = &binaries[0];
+     if pattern.captures(&binary.name).unwrap()[1] != hint {
+         return Err(invalid("Runtime archive and tag source commits differ"));
+     }
+-    let base = binary.name.strip_suffix("-x86_64.tar.xz").unwrap();
++    let base = binary.name.strip_suffix("-aarch64.tar.xz").unwrap();
+     let get = |name: &str, max: u64| -> io::Result<Asset> {
+         let asset = assets
+             .get(name)
+@@ -187,7 +195,7 @@ pub(crate) fn parse_release(family: &str, prerelease: bool, value: &Value) -> io
+     let candidate = get("candidate.json", METADATA_LIMIT)?;
+     let files = vec![
+         get(&binary.name, 8 * 1024 * 1024 * 1024)?,
+-        get(&format!("{base}-x86_64.sha512sum"), 64 * 1024)?,
++        get(&format!("{base}-aarch64.sha512sum"), 64 * 1024)?,
+         get(&format!("{base}-source.tar.xz"), 32 * 1024 * 1024 * 1024)?,
+         get(&format!("{base}-source.sha512sum"), 64 * 1024)?,
+     ];
+@@ -219,7 +227,7 @@ fn parse_candidate_mode(raw: &[u8], release: &Release, local: bool) -> io::Resul
+         || value["kind"] != "runtime"
+         || value["repository"] != release.repository
+         || value["ref"] != "refs/heads/main"
+-        || value.get("arch").is_some_and(|v| v != "x64")
++        || value.get("arch").is_some_and(|v| v != "arm64")
+     {
+         return Err(invalid(
+             "Runtime candidate repository, architecture or main identity differs",
+@@ -282,13 +290,13 @@ fn parse_candidate_mode(raw: &[u8], release: &Release, local: bool) -> io::Resul
+         }
+     }
+     let validation = &value["validation"];
+-    if validation["nativeGateCount"] != 12
++    if validation["nativeGateCount"] != 16
+         || !hex(&validation["treeSha256"], 64)
+         || !hex(&validation["resultsSha256"], 64)
+         || !validation["realGameTest"].is_boolean()
+         || !validation["stableApproved"].is_boolean()
+     {
+-        return Err(invalid("Invalid published x64 validation metadata"));
++        return Err(invalid("Invalid published ARM64 validation metadata"));
+     }
+     // Requirements are returned, not assumed satisfied by this native SDK. No
+     // archive is installed and publisher gate counts are not local test proof.
+@@ -385,9 +393,6 @@ pub(crate) fn select_for_review<'a>(family:&str,allow_prerelease:bool,exact:Opti
+             || !row["assets"].as_array().is_some_and(|assets|assets.iter().any(|asset|asset["name"]=="candidate.json")) {
+             continue;
+         }
+-        // Skip only a coherent opposite architecture. Ambiguous newer metadata
+-        // stays selectable so verification fails rather than silently downgrading.
+-        if matches!(architecture(row,family),Ok(1)) {continue;}
+         let published=row["published_at"].as_str().and_then(|date|chrono::DateTime::parse_from_rfc3339(date).ok())
+             .ok_or_else(||invalid("Invalid runtime publication date"))?;
+         if selected.as_ref().is_none_or(|(previous,_)|&published>previous) {selected=Some((published,row));}
+diff --git a/src/core_save_import.rs b/src/core_save_import.rs
+index afd4595..718b4f1 100644
+--- a/src/core_save_import.rs
++++ b/src/core_save_import.rs
+@@ -786,8 +786,10 @@ pub(crate) fn runtime_component(path: &Path, mut suffix: &Path) -> Option<PathBu
+         target_dir.strip_prefix("lib").ok()?
+     };
+     if ![
++        "wine/aarch64-windows",
+         "wine/x86_64-windows",
+         "wine/i386-windows",
++        "wine/icu/aarch64-windows",
+         "wine/icu/x86_64-windows",
+         "wine/icu/i386-windows",
+     ]
+@@ -834,7 +836,7 @@ fn retired_wine_cache(prefix_path: &Path, old_runtime_relative: &Path) -> bool {
+     ) {
+         Path::new("share/fonts").join(leaf)
+     } else {
+-        Path::new("lib/wine/x86_64-windows").join(leaf)
++        Path::new("lib/wine/aarch64-windows").join(leaf)
+     };
+     regenerable_wine_link(prefix_path, &suffix)
+ }
+@@ -1469,13 +1471,13 @@ fn removed_optional_wine_link(path: &Path, suffix: &Path) -> bool {
+         return false;
+     };
+     let (system, abi) = if path.parent() == Some(Path::new("drive_c/windows/system32")) {
+-        ("drive_c/windows/system32", "lib/wine/x86_64-windows")
++        ("drive_c/windows/system32", "lib/wine/aarch64-windows")
+     } else if path.parent() == Some(Path::new("drive_c/windows/syswow64")) {
+         ("drive_c/windows/syswow64", "lib/wine/i386-windows")
+     } else {
+         // This older Wine supplied an optional KMDF loader shim in drivers/.
+         return path == Path::new("drive_c/windows/system32/drivers/wdfldr.sys")
+-            && suffix == Path::new("lib/wine/x86_64-windows/wdfldr.sys");
++            && suffix == Path::new("lib/wine/aarch64-windows/wdfldr.sys");
+     };
+     // Older Wine builds populated these compatibility stubs or optional
+     // backends. Only the exact shipped prefix destinations may be omitted.
+@@ -1873,7 +1875,7 @@ fn apply(plan: &Plan, state: &mut Value, lease: &File, cancel: &AtomicBool) -> i
+             json!({"layout":"named","schema":4,"gameId":row.game["id"],"name":row.name});
+         if let Some(schema) = row.schema {
+             binding["prefixSchema"] = schema.into();
+-            binding["arch"] = "x64".into();
++            binding["arch"] = "arm64".into();
+         }
+         let mut marker = OpenOptions::new()
+             .write(true)
+diff --git a/src/play_context.rs b/src/play_context.rs
+index f353eae..4e3a9d6 100644
+--- a/src/play_context.rs
++++ b/src/play_context.rs
+@@ -116,7 +116,7 @@ impl Shared {
+             compat: compat.into(),
+             home: home.into(),
+             proton: digest(&root.join("proton"), owner)?,
+-            wineserver: digest(&root.join("files/bin/wineserver"), owner)?,
++            wineserver: digest(&root.join("files/bin-arm64/wineserver"), owner)?,
+             host_libraries,
+             wine_overrides,
+             steam: None,
+@@ -138,7 +138,7 @@ impl Shared {
+         owned_directory(&self.compat, owner, true, true)?;
+         validate_home(&self.home)?;
+         if digest(&self.root.join("proton"), owner)? != self.proton
+-            || digest(&self.root.join("files/bin/wineserver"), owner)? != self.wineserver
++            || digest(&self.root.join("files/bin-arm64/wineserver"), owner)? != self.wineserver
+         {
+             return Err(bad());
+         }
+@@ -150,7 +150,7 @@ impl Shared {
+         self.verify()?;
+         let mut file = OpenOptions::new().read(true)
+             .custom_flags((nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits())
+-            .open(self.root.join("files/bin/wineserver"))?;
++            .open(self.root.join("files/bin-arm64/wineserver"))?;
+         let info=file.metadata()?;
+         if !info.is_file() || info.uid()!=fs::metadata("/proc/self")?.uid() || info.mode()&0o022!=0 || info.len()>64*1024*1024 { return Err(bad()); }
+         let mut hash=Sha256::new();let mut buffer=[0u8;65536];let mut count=0;
+diff --git a/src/play_runner.rs b/src/play_runner.rs
+index 5c07a0e..af0d889 100644
+--- a/src/play_runner.rs
++++ b/src/play_runner.rs
+@@ -91,7 +91,7 @@ impl Runner {
+         }
+         let proton = runtime.join("proton");
+         let files = runtime.join("files");
+-        for binary in [&proton, &files.join("bin/wineserver")] {
++        for binary in [&proton, &files.join("bin-arm64/wineserver")] {
+             let meta = std::fs::symlink_metadata(binary)?;
+             if !meta.is_file()
+                 || binary.canonicalize()? != *binary
+@@ -164,7 +164,7 @@ impl Runner {
+         {
+             return Err(unsafe_context());
+         }
+-        let mut command = Command::new(self.files.join("bin/wineserver"));
++        let mut command = Command::new(self.files.join("bin-arm64/wineserver"));
+         command.env_clear().stdin(Stdio::null()).arg(argument);
+         self.environment(&mut command)?;
+         command.status()
+@@ -270,7 +270,7 @@ fn game_entry_argument(
+                 path.is_absolute() && path.join("BEClient_x64.so").is_file()
+             })
+             && ["lib", "lib64"].iter().any(|lib| {
+-                files.join(lib).join("wine/x86_64-windows/umu.exe").is_file()
++                files.join(lib).join("wine/aarch64-windows/umu.exe").is_file()
+             })
+     }) {
+         return first;

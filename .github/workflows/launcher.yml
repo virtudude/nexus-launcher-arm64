@@ -1,0 +1,133 @@
+name: Launcher
+
+# Builds the newest Nexus Launcher release with the patches in patches/launcher
+# for Linux aarch64 and publishes it here under the same tag.
+
+on:
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if the release already exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: launcher
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: domsvoboda/nexus-launcher
+  TAG_PATTERN: '^native-v[0-9]+[.][0-9]+[.][0-9]+$'
+  PATCHES: patches/launcher
+  # Nexus only reads the 30 newest releases, which the backend shares.
+  KEEP_RELEASES: 10
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      sha: ${{ steps.pick.outputs.sha }}
+      patchset: ${{ steps.pick.outputs.patchset }}
+      build: ${{ steps.pick.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Pick upstream release
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: bash scripts/pick-release.sh
+
+      # GitHub disables schedules after 60 days without commits; this resets it.
+      - name: Keep schedule alive
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/launcher.yml/enable" || true
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: recipe
+          persist-credentials: false
+
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: ${{ needs.check.outputs.sha }}
+          path: launcher
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Apply patches
+        run: bash recipe/scripts/apply-patches.sh launcher "recipe/$PATCHES"
+
+      - name: Build and verify AppImage
+        working-directory: launcher
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          version=${TAG#native-v}
+          out="$RUNNER_TEMP/candidate"
+          mkdir "$out" ../dist
+          export NEXUS_BUILD_CACHE="$RUNNER_TEMP/cache"
+          snapshot=$(TMPDIR="$RUNNER_TEMP" bash build-appimage.sh --source-snapshot-sha256)
+          recipe=$(sha256sum packaging/Containerfile | cut -d' ' -f1)
+          runtime=$(awk -F= '/^ARG TYPE2_RUNTIME_SHA256=/ {print $2}' packaging/Containerfile)
+          bash build-appimage.sh "$out/Nexus-$version-aarch64.AppImage"
+          builder=$(podman image inspect --format '{{.Id}}' "localhost/nexus-appimage-builder:${recipe:0:32}")
+          python3 packaging/verify-candidate.py "$out" --version "$version" \
+            --commit "$(git rev-parse HEAD)" --tree "$(git rev-parse 'HEAD^{tree}')" \
+            --recipe-sha256 "$recipe" --snapshot-sha256 "$snapshot" \
+            --runtime-sha256 "$runtime" --builder-id "$builder" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Nexus updates itself from this exact asset name.
+          cp "$out/Nexus-$version-aarch64.AppImage" ../dist/Nexus-aarch64.AppImage
+          cd ../dist
+          sha512sum Nexus-aarch64.AppImage > Nexus-aarch64.AppImage.sha512sum
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: launcher
+          path: dist
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: launcher
+          path: dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          SHA: ${{ needs.check.outputs.sha }}
+          PATCHSET: ${{ needs.check.outputs.patchset }}
+          LATEST: 'true'
+          TITLE: Nexus Launcher
+        run: bash scripts/publish-release.sh
