@@ -1,0 +1,29 @@
+From 8b42ea278a69c2973e8048737dbb31f3368ca17c Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 21:17:51 -0500
+Subject: [PATCH] shortcuts: Hide the AppImage's own menu entry
+
+The Armada Store adds a menu entry for Nexus, so the one Nexus writes at
+startup listed it twice, and stayed behind after an uninstall. Nexus
+still needs the file for its window icon and the overlay hotkey, so keep
+it and hide it, as the other builds do.
+---
+ src/platform/guide_shortcut.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/platform/guide_shortcut.rs b/src/platform/guide_shortcut.rs
+index a079a59..e916e0c 100644
+--- a/src/platform/guide_shortcut.rs
++++ b/src/platform/guide_shortcut.rs
+@@ -722,7 +722,7 @@ fn desktop_entry(applications: &Path, exe: &Path, appimage: bool) -> io::Result<
+     let mut tmp = tempfile::NamedTempFile::new_in(&applications)?;
+     let extra = if appimage {
+         format!(
+-            "{}Categories=Game;\n",
++            "{}Categories=Game;\nNoDisplay=true\n",
+             appimage_icon_line(&applications, owner)?
+         )
+     } else {
+-- 
+2.56.1
+
