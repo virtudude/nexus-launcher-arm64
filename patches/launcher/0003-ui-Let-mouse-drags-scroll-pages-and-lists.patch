@@ -1,0 +1,248 @@
+From e0d932dd9d8086df9aeaa7b6086b4b88ef40168b Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Sun, 27 Dec 2026 19:48:50 -0500
+Subject: [PATCH] ui: Let mouse drags scroll pages and lists
+
+Game Mode sends touches to apps as mouse drags, which Nexus does not
+scroll on most pages, so swiping did nothing on a handheld. Settings,
+the library, the store and the queue ignored real touches too, through
+`interactive: false`.
+---
+ ui/features/content.slint         | 1 +
+ ui/features/detail.slint          | 2 ++
+ ui/features/game-settings.slint   | 1 +
+ ui/features/install-content.slint | 2 ++
+ ui/features/library.slint         | 1 -
+ ui/features/overlays.slint        | 1 +
+ ui/features/queue.slint           | 2 +-
+ ui/features/release-notes.slint   | 2 ++
+ ui/features/settings.slint        | 1 -
+ ui/features/shell.slint           | 1 +
+ ui/features/social.slint          | 5 +++++
+ ui/features/store.slint           | 1 -
+ ui/features/wizard.slint          | 1 +
+ 13 files changed, 17 insertions(+), 4 deletions(-)
+
+diff --git a/ui/features/content.slint b/ui/features/content.slint
+index d44b41d..20ad9bf 100644
+--- a/ui/features/content.slint
++++ b/ui/features/content.slint
+@@ -59,6 +59,7 @@ export component ContentDialog inherits Rectangle {
+                 if root.policy != "": Text { text: root.policy; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+             }
+             results := ScrollView {
++                mouse-drag-pan-enabled: true;
+                 PadScrollHook { layer: PadScrollLayer.content; advance(delta) => { results.content-y = max(min(0px, results.visible-height - results.content-height), min(0px, results.content-y - delta)); } }
+                 min-height: 0px;
+                 vertical-stretch: 1;
+diff --git a/ui/features/detail.slint b/ui/features/detail.slint
+index 75ec950..4a54a1c 100644
+--- a/ui/features/detail.slint
++++ b/ui/features/detail.slint
+@@ -162,6 +162,7 @@ export component AchievementsDialog inherits Rectangle {
+                 }
+                 if root.note != "": Text { text: root.note; color: Tokens.amber; font-size: 12px; wrap: word-wrap; }
+                 list := ScrollView {
++                    mouse-drag-pan-enabled: true;
+                     PadScrollHook { layer: PadScrollLayer.achievements; advance(delta) => { list.content-y = max(min(0px, list.visible-height - list.content-height), min(0px, list.content-y - delta)); } }
+                     vertical-stretch: 1.0;
+                     content-width: self.visible-width;
+@@ -373,6 +374,7 @@ export component GameDetailPage inherits Rectangle {
+         : root.about-width >= 690px ? 3 : 2;
+ 
+     page-scroll := ScrollView {
++        mouse-drag-pan-enabled: true;
+         PadScrollHook { layer: PadScrollLayer.page; advance(delta) => { page-scroll.content-y = max(min(0px, page-scroll.visible-height - page-scroll.content-height), min(0px, page-scroll.content-y - delta)); } }
+         width: parent.width;
+         height: parent.height;
+diff --git a/ui/features/game-settings.slint b/ui/features/game-settings.slint
+index 09c3e16..d87fd76 100644
+--- a/ui/features/game-settings.slint
++++ b/ui/features/game-settings.slint
+@@ -103,6 +103,7 @@ export component GameSettingsDialog inherits Rectangle {
+         TouchArea { }
+         Text { x: 24px; y: 23px; width: parent.width - 48px; height: 30px; text: root.title; color: Tokens.text; font-size: 22px; font-weight: 700; }
+         scroll := ScrollView {
++            mouse-drag-pan-enabled: true;
+             PadScrollHook { layer: PadScrollLayer.game-settings; advance(delta) => { scroll.content-y = max(min(0px, scroll.visible-height - scroll.content-height), min(0px, scroll.content-y - delta)); } }
+             x: 24px; y: 60px; width: panel.width - 36px; height: panel.height - 152px;
+             viewport-width: self.visible-width; viewport-height: body.preferred-height + 12px;
+diff --git a/ui/features/install-content.slint b/ui/features/install-content.slint
+index 59b22e1..3ac7181 100644
+--- a/ui/features/install-content.slint
++++ b/ui/features/install-content.slint
+@@ -56,6 +56,7 @@ export component InstallContentDialog inherits Rectangle {
+                     height: min(240px, max(132px, root.height - 300px)); border-radius: 6px;
+                     background: Tokens.canvas; border-width: 1px; border-color: Tokens.control-border;
+                     location-list := ScrollView {
++                        mouse-drag-pan-enabled: true;
+                         PadScrollHook { layer: PadScrollLayer.install; advance(delta) => { location-list.content-y = max(min(0px, location-list.visible-height - location-list.content-height), min(0px, location-list.content-y - delta)); } }
+                         x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+                         content-width: self.visible-width; content-height: location-rows.preferred-height;
+@@ -88,6 +89,7 @@ export component InstallContentDialog inherits Rectangle {
+                 if !root.dropdown-open: Text { text: root.location-detail; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+             }
+             if !root.location-step: results := ScrollView {
++                mouse-drag-pan-enabled: true;
+                 PadScrollHook { layer: PadScrollLayer.install; advance(delta) => { results.content-y = max(min(0px, results.visible-height - results.content-height), min(0px, results.content-y - delta)); } }
+                 min-height: 60px; vertical-stretch: 1;
+                 content-width: self.visible-width;
+diff --git a/ui/features/library.slint b/ui/features/library.slint
+index 584a27f..9a1a095 100644
+--- a/ui/features/library.slint
++++ b/ui/features/library.slint
+@@ -443,7 +443,6 @@ export component LibraryPage inherits Rectangle {
+         PadScrollHook { layer: PadScrollLayer.page; advance(delta) => { scroll.viewport-y = max(min(0px, scroll.height - scroll.viewport-height), min(0px, scroll.viewport-y - delta)); } }
+         width: parent.width;
+         height: parent.height;
+-        interactive: false;
+         content-height: content-stack.height + 40px;
+         // Dispatch only on a timer turn, never from a layout/change callback.
+         Timer { interval:150ms; running:root.visible && root.has-more && !root.busy && !root.searching && root.error == "" && scroll.content-height + scroll.viewport-y <= scroll.height + 300px; triggered => {root.load-more-clicked();} }
+diff --git a/ui/features/overlays.slint b/ui/features/overlays.slint
+index 0b6139e..8d29209 100644
+--- a/ui/features/overlays.slint
++++ b/ui/features/overlays.slint
+@@ -251,6 +251,7 @@ export component SelectPicker inherits Rectangle {
+         TouchArea { }
+         Text { x: 18px; y: 18px; text: root.title; color: Tokens.text; font-size: 18px; font-weight: 650; }
+         list := ScrollView {
++            mouse-drag-pan-enabled: true;
+             PadScrollHook { layer: PadScrollLayer.picker; advance(delta) => { list.content-y = max(min(0px, list.visible-height - list.content-height), min(0px, list.content-y - delta)); } }
+             x: 18px; y: 58px; width: parent.width - 36px; height: max(0px, cancel.y - self.y - 4px);
+             content-width: self.visible-width;
+diff --git a/ui/features/queue.slint b/ui/features/queue.slint
+index 8ae2793..d4ef0c8 100644
+--- a/ui/features/queue.slint
++++ b/ui/features/queue.slint
+@@ -219,6 +219,7 @@ export component DownloadItem inherits Rectangle {
+         border-width: 1px;
+         border-color: #3b3f44;
+         log-scroll := ScrollView {
++            mouse-drag-pan-enabled: true;
+             x: 8px; y: 5px;
+             width: parent.width - 16px;
+             height: parent.height - 10px;
+@@ -292,7 +293,6 @@ export component QueuePage inherits Rectangle {
+         PadScrollHook { layer: PadScrollLayer.page; advance(delta) => { pad-page-view.viewport-y = max(min(0px, pad-page-view.height - pad-page-view.viewport-height), min(0px, pad-page-view.viewport-y - delta)); } }
+         width: parent.width;
+         height: parent.height;
+-        interactive: false;
+         content := VerticalLayout {
+             width: min(parent.width, 1460px) - 2 * (root.narrow ? 20px : 38px);
+             x: (parent.width - self.width) / 2;
+diff --git a/ui/features/release-notes.slint b/ui/features/release-notes.slint
+index 866e401..d644bae 100644
+--- a/ui/features/release-notes.slint
++++ b/ui/features/release-notes.slint
+@@ -61,6 +61,7 @@ component NotesList inherits Rectangle {
+         color: Tokens.muted; font-size: 14px; wrap: word-wrap;
+     }
+     list := ScrollView {
++        mouse-drag-pan-enabled: true;
+         x: 6px; y: 43px; width: parent.width - 12px; height: max(0px, parent.height - self.y - 6px);
+         content-width: self.visible-width;
+         content-height: items.preferred-height;
+@@ -95,6 +96,7 @@ component NotesReader inherits Rectangle {
+     background: Tokens.surface;
+     border-radius: 7px; border-width: 1px; border-color: Tokens.line;
+     reader := ScrollView {
++        mouse-drag-pan-enabled: true;
+         x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
+         content-width: self.visible-width;
+         content-height: article.preferred-height;
+diff --git a/ui/features/settings.slint b/ui/features/settings.slint
+index 6795fe3..074ac41 100644
+--- a/ui/features/settings.slint
++++ b/ui/features/settings.slint
+@@ -328,7 +328,6 @@ export component SettingsPage inherits Rectangle {
+         PadScrollHook { layer: PadScrollLayer.page; advance(delta) => { pad-page-view.viewport-y = max(min(0px, pad-page-view.height - pad-page-view.viewport-height), min(0px, pad-page-view.viewport-y - delta)); } }
+         width: parent.width;
+         height: parent.height;
+-        interactive: false;
+         content := VerticalLayout {
+             width: min(parent.width, 1240px) - 2 * (root.narrow ? 20px : 38px);
+             x: (parent.width - self.width) / 2;
+diff --git a/ui/features/shell.slint b/ui/features/shell.slint
+index 92b75a2..77f6272 100644
+--- a/ui/features/shell.slint
++++ b/ui/features/shell.slint
+@@ -392,6 +392,7 @@ export component NotificationPanel inherits Rectangle {
+         wrap: word-wrap;
+     }
+     notice-list := ScrollView {
++        mouse-drag-pan-enabled: true;
+         PadScrollHook { layer: PadScrollLayer.notifications; advance(delta) => { notice-list.content-y = max(min(0px, notice-list.visible-height - notice-list.content-height), min(0px, notice-list.content-y - delta)); } }
+         x: 8px; y: header.height + 8px; width: parent.width - 16px;
+         height: max(0px, parent.height - self.y - 8px - (root.failed != "" ? 30px : 0px) - (root.unsupported != "" ? 30px : 0px));
+diff --git a/ui/features/social.slint b/ui/features/social.slint
+index 758da61..21da1a0 100644
+--- a/ui/features/social.slint
++++ b/ui/features/social.slint
+@@ -252,6 +252,7 @@ export component ChatView inherits Rectangle {
+         join-game(id) => { root.join-game(id); }
+     }
+     messages-view := ScrollView {
++        mouse-drag-pan-enabled: true;
+         PadScrollHook { layer: PadScrollLayer.chat; advance(delta) => { messages-view.content-y = max(min(0px, messages-view.visible-height - messages-view.content-height), min(0px, messages-view.content-y - delta)); } }
+         x: 0px; y: root.game-invites.length > 0 ? 175px : 64px; width: parent.width; height: max(0px, parent.height - self.y - root.composer-height - 24px);
+         content-width: self.visible-width; content-height: message-stack.preferred-height + 48px;
+@@ -775,6 +776,7 @@ export component SocialPanel inherits Rectangle {
+                 }
+             }
+             list-people-rows := ScrollView {
++                mouse-drag-pan-enabled: true;
+                 PadScrollHook { layer: PadScrollLayer.people; enabled: root.active-tab == "friends" && (!root.in-detail || root.choosing-chat); advance(delta) => { list-people-rows.content-y = max(min(0px, list-people-rows.visible-height - list-people-rows.content-height), min(0px, list-people-rows.content-y - delta)); } }
+                 y: root.people-list-enabled && !root.people-pad ? 194px : 150px;
+                 width: parent.width;
+@@ -907,6 +909,7 @@ export component SocialPanel inherits Rectangle {
+                 }
+             }
+             list-inbox-rows := ScrollView {
++                mouse-drag-pan-enabled: true;
+                 PadScrollHook { layer: PadScrollLayer.inbox; enabled: root.active-tab == "chats" && !root.in-detail; advance(delta) => { list-inbox-rows.content-y = max(min(0px, list-inbox-rows.visible-height - list-inbox-rows.content-height), min(0px, list-inbox-rows.content-y - delta)); } }
+                 y: 72px;
+                 width: parent.width;
+@@ -957,6 +960,7 @@ export component SocialPanel inherits Rectangle {
+         }
+ 
+         if root.active-tab == "profile": pad-profile := ScrollView {
++            mouse-drag-pan-enabled: true;
+             PadScrollHook { layer: PadScrollLayer.profile; advance(delta) => { pad-profile.content-y = max(min(0px, pad-profile.visible-height - pad-profile.content-height), min(0px, pad-profile.content-y - delta)); } }
+             width: parent.width; height: parent.height;
+             content-width: self.visible-width; content-height: profile-body.preferred-height;
+@@ -1053,6 +1057,7 @@ export component SocialPanel inherits Rectangle {
+         }
+ 
+         if root.active-tab == "party" && root.signed-in: pad-party := ScrollView {
++            mouse-drag-pan-enabled: true;
+             PadScrollHook { layer: PadScrollLayer.party; advance(delta) => { pad-party.content-y = max(min(0px, pad-party.visible-height - pad-party.content-height), min(0px, pad-party.content-y - delta)); } }
+             width: parent.width;
+             height: parent.height;
+diff --git a/ui/features/store.slint b/ui/features/store.slint
+index 364e7af..37368fb 100644
+--- a/ui/features/store.slint
++++ b/ui/features/store.slint
+@@ -158,7 +158,6 @@ export component StorePage inherits Rectangle {
+         PadScrollHook { layer: PadScrollLayer.page; advance(delta) => { scroll.viewport-y = max(min(0px, scroll.height - scroll.viewport-height), min(0px, scroll.viewport-y - delta)); } }
+         width: parent.width;
+         height: parent.height;
+-        interactive: false;
+         content-height: content-stack.height + 40px;
+         Timer {
+             interval: 64ms;
+diff --git a/ui/features/wizard.slint b/ui/features/wizard.slint
+index d9a41f3..0fc1310 100644
+--- a/ui/features/wizard.slint
++++ b/ui/features/wizard.slint
+@@ -53,6 +53,7 @@ export component FirstRunWizard inherits Rectangle {
+         border-radius: 7px;
+         clip: true;
+         scroll := ScrollView {
++            mouse-drag-pan-enabled: true;
+             x: 26px; y: 24px; width: parent.width - 52px; height: parent.height - 48px;
+             content-width: self.visible-width; content-height: body.preferred-height + 12px;
+         body := VerticalLayout {
+-- 
+2.56.1
+
